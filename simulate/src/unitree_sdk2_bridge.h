@@ -10,9 +10,53 @@
 #include <unitree/idl/hg/IMUState_.hpp>
 
 #include <iostream>
+#include <fstream>
+#include <sstream>
 
 #include "param.h"
 #include "physics_joystick.h"
+
+namespace {
+
+std::string formatJoyKeys(const unitree::common::UnitreeJoystick& joy)
+{
+    std::ostringstream oss;
+    auto add = [&](const char* n, bool p) { if (p) oss << n << " "; };
+    add("LT", joy.LT.pressed);
+    add("RT", joy.RT.pressed);
+    add("LB", joy.LB.pressed);
+    add("RB", joy.RB.pressed);
+    add("A", joy.A.pressed);
+    add("B", joy.B.pressed);
+    add("X", joy.X.pressed);
+    add("Y", joy.Y.pressed);
+    add("up", joy.up.pressed);
+    add("down", joy.down.pressed);
+    add("left", joy.left.pressed);
+    add("right", joy.right.pressed);
+    return oss.str();
+}
+
+std::string resolveJoystickType(const std::string& configured_type, const std::string& device)
+{
+    if (configured_type != "auto") {
+        return configured_type;
+    }
+    std::string sysfs_name = device;
+    if (auto pos = sysfs_name.rfind('/'); pos != std::string::npos) {
+        sysfs_name = "/sys/class/input/" + sysfs_name.substr(pos + 1) + "/device/name";
+    }
+    std::ifstream name_file(sysfs_name);
+    std::string product_name;
+    std::getline(name_file, product_name);
+    if (product_name.find("DualSense") != std::string::npos ||
+        product_name.find("DualShock") != std::string::npos) {
+        return "dualsense";
+    }
+    return "xbox";
+}
+
+}
 
 #define MOTOR_SENSOR_NUM 3
 
@@ -27,9 +71,15 @@ public:
             printSceneInformation();
         }
         if(param::config.use_joystick == 1) {
-            if(param::config.joystick_type == "xbox") {
+            const auto joy_type = resolveJoystickType(
+                param::config.joystick_type, param::config.joystick_device);
+            std::cout << "Joystick: type=" << joy_type
+                      << " device=" << param::config.joystick_device << std::endl;
+            if(joy_type == "xbox") {
                 joystick = std::make_shared<XBoxJoystick>(param::config.joystick_device, param::config.joystick_bits);
-            } else if(param::config.joystick_type == "switch") {
+            } else if(joy_type == "dualsense") {
+                joystick = std::make_shared<DualSenseJoystick>(param::config.joystick_device, param::config.joystick_bits);
+            } else if(joy_type == "switch") {
                 joystick  = std::make_shared<SwitchJoystick>(param::config.joystick_device, param::config.joystick_bits);
             } else {
                 std::cerr << "Unsupported joystick type: " << param::config.joystick_type << std::endl;
@@ -174,7 +224,24 @@ public:
     virtual void run()
     {
         if(!mj_data_) return;
-        if(lowstate->joystick) { lowstate->joystick->update(); }
+        if(lowstate->joystick) {
+            lowstate->joystick->update();
+            if(param::config.print_scene_information == 1) {
+                static uint16_t last_btn = 0;
+                static std::string last_keys;
+                auto joy_data = lowstate->joystick->combine();
+                const std::string keys = formatJoyKeys(*lowstate->joystick);
+                if(joy_data.RF_RX.btn.value != last_btn || keys != last_keys) {
+                    std::cout << "[joy-sim] user pressed: " << (keys.empty() ? "(none)" : keys)
+                              << "| btn=0x" << std::hex << joy_data.RF_RX.btn.value
+                              << " LT=" << lowstate->joystick->LT()
+                              << " -> publishing wireless_remote on rt/lowstate"
+                              << std::dec << std::endl;
+                    last_btn = joy_data.RF_RX.btn.value;
+                    last_keys = keys;
+                }
+            }
+        }
         // lowcmd
         {
             std::lock_guard<std::mutex> lock(lowcmd->mutex_);

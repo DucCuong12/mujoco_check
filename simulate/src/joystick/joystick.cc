@@ -61,7 +61,7 @@ bool Joystick::isFound()
 
 void Joystick::getState()
 {
-  if (sample(&event_))
+  while (sample(&event_))
   {
     if (event_.isButton())
     {

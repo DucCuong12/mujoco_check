@@ -548,6 +548,12 @@ void PhysicsThread(mj::Simulate *sim, const char *filename)
     if (d)
     {
       sim->Load(m, d, filename);
+      {
+        int key_id = mj_name2id(m, mjOBJ_KEY, "home");
+        if (key_id >= 0) {
+          mj_resetDataKeyframe(m, d, key_id);
+        }
+      }
       mj_forward(m, d);
 
       // allocate ctrlnoise
